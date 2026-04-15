@@ -1,12 +1,6 @@
-<<<<<<< HEAD
 flask
 flask-cors
 pandas
 scikit-learn
-=======
-flask
-flask-cors
-pandas
-scikit-learn
->>>>>>> 12b47c880af29df8b975305b0a2f40865863d823
+numpy
 gunicorn
