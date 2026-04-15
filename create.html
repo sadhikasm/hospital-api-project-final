@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Add patient — Hospital Analytics</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <div class="brand">
+        <p class="brand-title">CareMetrics Hospital</p>
+        <p class="brand-sub">Resource command center</p>
+      </div>
+      <nav class="site-nav" aria-label="Main">
+        <a href="index.html">Dashboard</a>
+        <a href="analytics.html">Analytics</a>
+        <a href="data.html">Data</a>
+        <a href="create.html" class="is-active">Add Patient</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="layout">
+    <h1 class="page-title">Register new patient</h1>
+    <p class="page-desc">
+      Capture identity and department only. The server recomputes hospital-wide utilization and a single system status — nothing is stored per patient except demographics.
+    </p>
+
+    <div id="alertBox" class="alert alert-error" role="alert"></div>
+    <div id="okBox" class="alert alert-success" role="status"></div>
+
+    <section class="card">
+      <p class="text-muted" style="margin-top:0;">
+        <strong>Flow:</strong> New patient → census update → aggregate metrics → ML / rules → one global status (Dashboard).
+      </p>
+
+      <form id="form" class="form-grid" novalidate>
+        <div class="form-field">
+          <label for="patient_name">Name</label>
+          <input class="input" style="width:100%; max-width:100%;" id="patient_name" name="patient_name" type="text" required autocomplete="name" />
+        </div>
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="age">Age</label>
+            <input class="input" style="width:100%;" id="age" name="age" type="number" min="0" max="120" required />
+          </div>
+          <div class="form-field">
+            <label for="department">Department</label>
+            <select class="select" style="width:100%; min-width:0;" id="department" name="department" required>
+              <option value="" disabled selected>Select…</option>
+              <option value="ICU">ICU</option>
+              <option value="Emergency">Emergency</option>
+              <option value="General">General</option>
+              <option value="Surgery">Surgery</option>
+            </select>
+          </div>
+        </div>
+        <div class="toolbar" style="margin:0;">
+          <button type="submit" class="btn btn-primary" id="submitBtn">Add patient</button>
+          <button type="button" class="btn btn-ghost" id="clearBtn">Clear</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var API = "http://127.0.0.1:5000/add_patient";
+      var form = document.getElementById("form");
+      var err = document.getElementById("alertBox");
+      var ok = document.getElementById("okBox");
+      var submitBtn = document.getElementById("submitBtn");
+
+      function showErr(m) {
+        err.textContent = m;
+        err.classList.add("visible");
+        ok.classList.remove("visible");
+      }
+      function showOk(m) {
+        ok.textContent = m;
+        ok.classList.add("visible");
+        err.classList.remove("visible");
+      }
+      function clearMsgs() {
+        err.classList.remove("visible");
+        ok.classList.remove("visible");
+      }
+
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        clearMsgs();
+        var name = document.getElementById("patient_name").value.trim();
+        var age = parseInt(document.getElementById("age").value, 10);
+        var dept = document.getElementById("department").value;
+
+        if (!name) return showErr("Please enter a name.");
+        if (!isFinite(age) || age < 0 || age > 120) return showErr("Age must be 0–120.");
+        if (!dept) return showErr("Please select a department.");
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Submitting…";
+
+        fetch(API, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            patient_name: name,
+            age: age,
+            department: dept,
+          }),
+        })
+          .then(function (r) {
+            return r.json().then(function (data) {
+              return { ok: r.ok, data: data };
+            });
+          })
+          .then(function (out) {
+            if (!out.ok || !out.data.success) throw new Error(out.data.error || "Request failed");
+            showOk("Saved " + out.data.patient_id + ". Redirecting to registry…");
+            setTimeout(function () {
+              window.location.href = "data.html";
+            }, 900);
+          })
+          .catch(function (e) {
+            showErr(e.message || "Network error — is Flask running?");
+          })
+          .finally(function () {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Add patient";
+          });
+      });
+
+      document.getElementById("clearBtn").addEventListener("click", function () {
+        form.reset();
+        clearMsgs();
+      });
+    })();
+  </script>
+</body>
+</html>

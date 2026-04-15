@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Patient dataset — Hospital Analytics</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <div class="brand">
+        <p class="brand-title">CareMetrics Hospital</p>
+        <p class="brand-sub">Resource command center</p>
+      </div>
+      <nav class="site-nav" aria-label="Main">
+        <a href="index.html">Dashboard</a>
+        <a href="analytics.html">Analytics</a>
+        <a href="data.html" class="is-active">Data</a>
+        <a href="create.html">Add Patient</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="layout">
+    <h1 class="page-title">Patient registry</h1>
+    <p class="page-desc">
+      Demographics and assignment only. Hospital utilization and system status are computed separately — see the Dashboard.
+    </p>
+
+    <div id="alertBox" class="alert alert-error" role="alert"></div>
+
+    <section class="card">
+      <div class="toolbar">
+        <input
+          type="search"
+          id="searchName"
+          class="input"
+          placeholder="Search by name…"
+          autocomplete="off"
+          aria-label="Search by patient name"
+        />
+        <select id="filterDept" class="select" aria-label="Filter by department">
+          <option value="">All departments</option>
+          <option value="ICU">ICU</option>
+          <option value="Emergency">Emergency</option>
+          <option value="General">General</option>
+          <option value="Surgery">Surgery</option>
+        </select>
+        <button type="button" class="btn btn-ghost" id="refreshBtn">Refresh</button>
+        <span class="text-muted" id="rowCount"></span>
+      </div>
+
+      <div class="loading-bar visible" id="loadBar"></div>
+
+      <div class="card table-card" style="margin-top:16px; box-shadow:none; border:1px solid var(--border);">
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Patient ID</th>
+                <th>Name</th>
+                <th>Age</th>
+                <th>Department</th>
+              </tr>
+            </thead>
+            <tbody id="tbody">
+              <tr><td colspan="4" class="text-muted" style="padding:24px;">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var DATA_URL = "http://127.0.0.1:5000/data";
+      var tbody = document.getElementById("tbody");
+      var alertBox = document.getElementById("alertBox");
+      var loadBar = document.getElementById("loadBar");
+      var searchName = document.getElementById("searchName");
+      var filterDept = document.getElementById("filterDept");
+      var rowCount = document.getElementById("rowCount");
+      var refreshBtn = document.getElementById("refreshBtn");
+      var dataset = [];
+
+      function showError(msg) {
+        alertBox.textContent = msg;
+        alertBox.classList.add("visible");
+      }
+
+      function clearError() {
+        alertBox.classList.remove("visible");
+        alertBox.textContent = "";
+      }
+
+      function esc(s) {
+        var d = document.createElement("div");
+        d.textContent = s;
+        return d.innerHTML;
+      }
+
+      function sortByPid(rows) {
+        return rows.slice().sort(function (a, b) {
+          var na = parseInt(String(a.patient_id).replace(/\D/g, ""), 10) || 0;
+          var nb = parseInt(String(b.patient_id).replace(/\D/g, ""), 10) || 0;
+          return na - nb;
+        });
+      }
+
+      function applyFilters() {
+        var q = (searchName.value || "").trim().toLowerCase();
+        var d = (filterDept.value || "").trim();
+        var rows = sortByPid(dataset).filter(function (p) {
+          if (d && p.department !== d) return false;
+          if (!q) return true;
+          return String(p.patient_name || "").toLowerCase().indexOf(q) !== -1;
+        });
+        rowCount.textContent = rows.length + " row(s) shown";
+
+        if (!rows.length) {
+          tbody.innerHTML =
+            '<tr><td colspan="4" class="text-muted" style="padding:24px;">No records match.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = rows
+          .map(function (p) {
+            return (
+              "<tr>" +
+              "<td>" + esc(p.patient_id) + "</td>" +
+              "<td>" + esc(p.patient_name) + "</td>" +
+              "<td>" + esc(String(p.age)) + "</td>" +
+              "<td>" + esc(p.department) + "</td>" +
+              "</tr>"
+            );
+          })
+          .join("");
+      }
+
+      function loadData() {
+        clearError();
+        loadBar.classList.add("visible");
+        refreshBtn.disabled = true;
+        fetch(DATA_URL)
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(function (data) {
+            dataset = data.dataset || [];
+            applyFilters();
+          })
+          .catch(function (e) {
+            showError("Could not load /data — " + e.message);
+            tbody.innerHTML =
+              '<tr><td colspan="4" class="text-muted" style="padding:24px;">Load failed.</td></tr>';
+          })
+          .finally(function () {
+            loadBar.classList.remove("visible");
+            refreshBtn.disabled = false;
+          });
+      }
+
+      searchName.addEventListener("input", applyFilters);
+      filterDept.addEventListener("change", applyFilters);
+      refreshBtn.addEventListener("click", loadData);
+
+      loadData();
+    })();
+  </script>
+</body>
+</html>
