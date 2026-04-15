@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard — Hospital Analytics</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="page-dashboard">
+  <header class="site-header site-header--minimal">
+    <div class="site-header-inner">
+      <div class="brand">
+        <p class="brand-title">CareMetrics Hospital</p>
+        <p class="brand-sub">Operations monitor</p>
+      </div>
+      <nav class="site-nav" aria-label="Main">
+        <a href="index.html" class="is-active">Dashboard</a>
+        <a href="analytics.html">Analytics</a>
+        <a href="data.html">Data</a>
+        <a href="create.html">Add Patient</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="layout layout-dashboard layout-dashboard--pro">
+    <div class="dash-top">
+      <h1 class="dash-title">Operational dashboard</h1>
+      <div class="live-indicator" aria-live="polite">
+        <span class="live-badge"><span class="live-dot live-dot--live" aria-hidden="true"></span> Live</span>
+        <span class="live-updated" id="liveUpdated">Updated —</span>
+      </div>
+    </div>
+
+    <div id="alertBox" class="alert alert-error dash-fetch-error" role="alert"></div>
+    <div class="loading-bar" id="loadBar" aria-hidden="true"></div>
+
+    <section class="kpi-grid kpi-grid-dashboard" aria-live="polite">
+      <article class="kpi-card kpi-card-dash kpi-card-dash--no-state">
+        <p class="kpi-label">Total patients</p>
+        <p class="kpi-value" id="kpiTotal">—</p>
+      </article>
+      <article class="kpi-card kpi-card-dash">
+        <p class="kpi-label">Bed occupancy</p>
+        <p class="kpi-value" id="kpiBed">—<span class="kpi-unit">%</span></p>
+        <p class="kpi-state" id="stateBed">—</p>
+      </article>
+      <article class="kpi-card kpi-card-dash">
+        <p class="kpi-label">ICU usage</p>
+        <p class="kpi-value" id="kpiIcu">—<span class="kpi-unit">%</span></p>
+        <p class="kpi-state" id="stateIcu">—</p>
+      </article>
+      <article class="kpi-card kpi-card-dash">
+        <p class="kpi-label">Equipment usage</p>
+        <p class="kpi-value" id="kpiEquip">—<span class="kpi-unit">%</span></p>
+        <p class="kpi-state" id="stateEquip">—</p>
+      </article>
+    </section>
+
+    <section class="status-panel status-panel--normal" id="statusPanel" aria-live="polite">
+      <p class="status-panel-label">System status</p>
+      <p class="status-panel-value" id="statusValue">NORMAL</p>
+      <p class="status-reason" id="statusReason">Reason: —</p>
+    </section>
+
+    <section class="alerts-panel" id="alertsPanel" hidden>
+      <h2 class="alerts-panel-title">Alerts</h2>
+      <ul class="alerts-list alerts-list--plain" id="alertsList"></ul>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var API = "http://127.0.0.1:5000/summary";
+      var alertBox = document.getElementById("alertBox");
+      var loadBar = document.getElementById("loadBar");
+      var kpiTotal = document.getElementById("kpiTotal");
+      var kpiBed = document.getElementById("kpiBed");
+      var kpiIcu = document.getElementById("kpiIcu");
+      var kpiEquip = document.getElementById("kpiEquip");
+      var stateBed = document.getElementById("stateBed");
+      var stateIcu = document.getElementById("stateIcu");
+      var stateEquip = document.getElementById("stateEquip");
+      var statusPanel = document.getElementById("statusPanel");
+      var statusValue = document.getElementById("statusValue");
+      var statusReason = document.getElementById("statusReason");
+      var liveUpdated = document.getElementById("liveUpdated");
+      var alertsPanel = document.getElementById("alertsPanel");
+      var alertsList = document.getElementById("alertsList");
+      var inflight = false;
+
+      function showError(msg) {
+        alertBox.textContent = msg;
+        alertBox.classList.add("visible");
+      }
+
+      function clearError() {
+        alertBox.classList.remove("visible");
+        alertBox.textContent = "";
+      }
+
+      function setLoading(on) {
+        loadBar.classList.toggle("visible", !!on);
+      }
+
+      function statusToClass(s) {
+        var u = String(s || "").toUpperCase();
+        if (u === "WARNING") return "warning";
+        if (u === "CRITICAL") return "critical";
+        return "normal";
+      }
+
+      function buildCapacityAlerts(bed, icu, equip) {
+        var lines = [];
+        var b = Number(bed);
+        var i = Number(icu);
+        var e = Number(equip);
+        if (!isFinite(b)) b = 0;
+        if (!isFinite(i)) i = 0;
+        if (!isFinite(e)) e = 0;
+        if (i > 85) lines.push("ICU utilization critical");
+        else if (i >= 60) lines.push("ICU utilization high");
+        if (b > 85) lines.push("Bed occupancy critical");
+        else if (b >= 60) lines.push("Bed occupancy high");
+        if (e > 85) lines.push("Equipment utilization critical");
+        else if (e >= 60) lines.push("Equipment utilization high");
+        return lines;
+      }
+
+      function renderAlerts(lines) {
+        if (!lines.length) {
+          alertsPanel.hidden = true;
+          alertsList.innerHTML = "";
+          return;
+        }
+        alertsPanel.hidden = false;
+        alertsList.innerHTML = lines
+          .map(function (t) {
+            return '<li class="alert-line">' + t + "</li>";
+          })
+          .join("");
+      }
+
+      function setStateClass(el, label) {
+        el.textContent = label;
+        el.className = "kpi-state";
+        if (label === "—") return;
+        if (label === "Critical") el.classList.add("kpi-state--critical");
+        else if (label === "High") el.classList.add("kpi-state--high");
+        else el.classList.add("kpi-state--normal");
+      }
+
+      /** Resource KPIs: &lt;60 Normal, 60–85 High, &gt;85 Critical (matches dashboard rules). */
+      function stateForResourcePct(v) {
+        if (v == null || !isFinite(Number(v))) return "—";
+        var n = Number(v);
+        if (n > 85) return "Critical";
+        if (n >= 60) return "High";
+        return "Normal";
+      }
+
+      function renderSummary(data) {
+        var tp = data.total_patients;
+        var bed = data.bed_occupancy;
+        var icu = data.icu_usage;
+        var eq = data.equipment_usage;
+
+        kpiTotal.textContent = String(tp ?? "—");
+        kpiBed.innerHTML =
+          (bed != null ? bed : "—") + '<span class="kpi-unit">%</span>';
+        kpiIcu.innerHTML =
+          (icu != null ? icu : "—") + '<span class="kpi-unit">%</span>';
+        kpiEquip.innerHTML =
+          (eq != null ? eq : "—") + '<span class="kpi-unit">%</span>';
+
+        setStateClass(stateBed, bed != null ? stateForResourcePct(bed) : "—");
+        setStateClass(stateIcu, icu != null ? stateForResourcePct(icu) : "—");
+        setStateClass(stateEquip, eq != null ? stateForResourcePct(eq) : "—");
+
+        var st = String(data.status || data.system_status || "NORMAL").toUpperCase();
+        statusValue.textContent = st;
+        statusPanel.className = "status-panel status-panel--" + statusToClass(st);
+        var reasonRaw = data.reason != null ? data.reason : data.status_reason;
+        var reason =
+          reasonRaw != null && String(reasonRaw).trim() !== ""
+            ? String(reasonRaw)
+            : "—";
+        statusReason.textContent = "Reason: " + reason;
+
+        liveUpdated.textContent =
+          "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+        renderAlerts(buildCapacityAlerts(bed, icu, eq));
+      }
+
+      function fetchSummary() {
+        if (inflight) return;
+        inflight = true;
+        setLoading(true);
+        clearError();
+
+        fetch(API)
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(renderSummary)
+          .catch(function (e) {
+            showError(
+              "Unable to load data. Ensure the service is running at http://127.0.0.1:5000 (" + e.message + ")"
+            );
+          })
+          .finally(function () {
+            inflight = false;
+            setLoading(false);
+            scheduleNext();
+          });
+      }
+
+      function scheduleNext() {
+        setTimeout(fetchSummary, 3000 + Math.random() * 2000);
+      }
+
+      fetchSummary();
+    })();
+  </script>
+</body>
+</html>
