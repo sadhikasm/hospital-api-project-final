@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -264,3 +265,271 @@
   </script>
 </body>
 </html>
+=======
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Analytics — Hospital Analytics</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <div class="brand">
+        <p class="brand-title">CareMetrics Hospital</p>
+        <p class="brand-sub">Resource command center</p>
+      </div>
+      <nav class="site-nav" aria-label="Main">
+        <a href="index.html">Dashboard</a>
+        <a href="analytics.html" class="is-active">Analytics</a>
+        <a href="data.html">Data</a>
+        <a href="create.html">Add Patient</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="layout">
+    <h1 class="page-title">Clinical analytics</h1>
+    <p class="page-desc">
+      Census views from <code>/data</code> only (demographics). System utilization and ML status are on the Dashboard (<code>/summary</code>).
+    </p>
+
+    <div id="alertBox" class="alert alert-error" role="alert"></div>
+
+    <div class="toolbar">
+      <button type="button" class="btn btn-ghost" id="refreshBtn">Reload charts</button>
+      <span class="text-muted" id="meta"></span>
+    </div>
+    <div class="loading-bar" id="loadBar"></div>
+
+    <section class="chart-grid">
+      <div class="card chart-wrap">
+        <h3>Cumulative census by department (admission order)</h3>
+        <canvas id="trendCanvas" width="640" height="260" aria-label="Cumulative department counts"></canvas>
+        <p class="chart-caption">Running counts as patients are ordered by ID — not clinical utilization.</p>
+      </div>
+      <div class="card chart-wrap">
+        <h3>Total patient count over time</h3>
+        <canvas id="equipCanvas" width="640" height="260" aria-label="Total census chart"></canvas>
+        <p class="chart-caption">Cumulative number of registered patients by admission order.</p>
+      </div>
+      <div class="card chart-wrap">
+        <h3>Patients by department</h3>
+        <canvas id="deptCanvas" width="640" height="260" aria-label="Department distribution chart"></canvas>
+        <p class="chart-caption">Counts derived from the current dataset snapshot (client-side aggregation only).</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var DATA_URL = "http://127.0.0.1:5000/data";
+      var alertBox = document.getElementById("alertBox");
+      var loadBar = document.getElementById("loadBar");
+      var meta = document.getElementById("meta");
+      var refreshBtn = document.getElementById("refreshBtn");
+      var c1 = document.getElementById("trendCanvas");
+      var c2 = document.getElementById("equipCanvas");
+      var c3 = document.getElementById("deptCanvas");
+
+      function showError(m) {
+        alertBox.textContent = m;
+        alertBox.classList.add("visible");
+      }
+      function clearError() {
+        alertBox.classList.remove("visible");
+        alertBox.textContent = "";
+      }
+
+      function pidNum(p) {
+        return parseInt(String(p.patient_id).replace(/\D/g, ""), 10) || 0;
+      }
+
+      function drawGrid(ctx, padL, padR, padT, padB, w, h, yTicks) {
+        ctx.save();
+        ctx.strokeStyle = "#dce7f3";
+        ctx.lineWidth = 1;
+        var innerW = w - padL - padR;
+        var innerH = h - padT - padB;
+        for (var i = 0; i <= yTicks; i++) {
+          var y = padT + (innerH / yTicks) * i;
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(w - padR, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawLineSeries(ctx, padL, padR, padT, padB, values, color, w, h, maxY) {
+        if (!values.length) return;
+        var innerW = w - padL - padR;
+        var innerH = h - padT - padB;
+        var cap = maxY;
+        if (!cap || cap <= 0) cap = Math.max.apply(Math, values.concat([1]));
+        ctx.save();
+        ctx.beginPath();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = color;
+        for (var i = 0; i < values.length; i++) {
+          var x = padL + (innerW * (values.length === 1 ? 0.5 : i / (values.length - 1)));
+          var y = padT + innerH - (values[i] / cap) * innerH;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawBars(ctx, padL, padR, padT, padB, labels, vals, colors, w, h) {
+        var innerW = w - padL - padR;
+        var innerH = h - padT - padB;
+        var n = labels.length;
+        var gap = 14;
+        var barW = (innerW - gap * (n + 1)) / n;
+        var maxV = Math.max.apply(Math, vals.concat([1]));
+        for (var i = 0; i < n; i++) {
+          var x = padL + gap + i * (barW + gap);
+          var bh = (vals[i] / maxV) * (innerH - 24);
+          var y = padT + innerH - bh;
+          ctx.fillStyle = colors[i] || "#1d7fe2";
+          ctx.fillRect(x, y, barW, bh);
+          ctx.fillStyle = "#425c77";
+          ctx.font = "11px Segoe UI, Arial";
+          ctx.textAlign = "center";
+          ctx.fillText(String(vals[i]), x + barW / 2, y - 6);
+          ctx.fillText(labels[i], x + barW / 2, h - 12);
+        }
+      }
+
+      function legend(ctx, x, y, items) {
+        ctx.font = "12px Segoe UI, Arial";
+        items.forEach(function (it, i) {
+          var lx = x + i * 110;
+          ctx.fillStyle = it.color;
+          ctx.fillRect(lx, y - 8, 12, 12);
+          ctx.fillStyle = "#425c77";
+          ctx.fillText(it.label, lx + 18, y);
+        });
+      }
+
+      function renderCharts(rows) {
+        var sorted = rows.slice().sort(function (a, b) {
+          return pidNum(a) - pidNum(b);
+        });
+        var n = sorted.length;
+        var cumIcu = [];
+        var cumEm = [];
+        var cumGen = [];
+        var cumSurg = [];
+        var total = [];
+        var ci = 0,
+          ce = 0,
+          cg = 0,
+          cs = 0;
+        for (var k = 0; k < n; k++) {
+          var d = sorted[k].department;
+          if (d === "ICU") ci++;
+          else if (d === "Emergency") ce++;
+          else if (d === "General") cg++;
+          else if (d === "Surgery") cs++;
+          cumIcu.push(ci);
+          cumEm.push(ce);
+          cumGen.push(cg);
+          cumSurg.push(cs);
+          total.push(k + 1);
+        }
+        var maxCum = Math.max(ci, ce, cg, cs, 1);
+
+        var w = c1.width;
+        var h = c1.height;
+        var padL = 44;
+        var padR = 16;
+        var padT = 28;
+        var padB = 36;
+
+        var g1 = c1.getContext("2d");
+        g1.clearRect(0, 0, w, h);
+        g1.fillStyle = "#f7fbff";
+        g1.fillRect(0, 0, w, h);
+        drawGrid(g1, padL, padR, padT, padB, w, h, 5);
+        drawLineSeries(g1, padL, padR, padT, padB, cumIcu, "#1d7fe2", w, h, maxCum);
+        drawLineSeries(g1, padL, padR, padT, padB, cumEm, "#13a8a1", w, h, maxCum);
+        drawLineSeries(g1, padL, padR, padT, padB, cumGen, "#8a6fd1", w, h, maxCum);
+        drawLineSeries(g1, padL, padR, padT, padB, cumSurg, "#25a7df", w, h, maxCum);
+        legend(g1, 12, 18, [
+          { label: "ICU", color: "#1d7fe2" },
+          { label: "Emergency", color: "#13a8a1" },
+          { label: "General", color: "#8a6fd1" },
+          { label: "Surgery", color: "#25a7df" },
+        ]);
+
+        var g2 = c2.getContext("2d");
+        g2.clearRect(0, 0, w, h);
+        g2.fillStyle = "#f7fbff";
+        g2.fillRect(0, 0, w, h);
+        drawGrid(g2, padL, padR, padT, padB, w, h, 5);
+        drawLineSeries(g2, padL, padR, padT, padB, total, "#2e5578", w, h, n);
+        legend(g2, 12, 18, [{ label: "Total patients", color: "#2e5578" }]);
+
+        var deptOrder = ["ICU", "Emergency", "General", "Surgery"];
+        var counts = deptOrder.map(function (d) {
+          return sorted.filter(function (r) {
+            return r.department === d;
+          }).length;
+        });
+        var g3 = c3.getContext("2d");
+        g3.clearRect(0, 0, w, h);
+        g3.fillStyle = "#f7fbff";
+        g3.fillRect(0, 0, w, h);
+        drawBars(
+          g3,
+          padL,
+          padR,
+          padT,
+          padB + 8,
+          deptOrder,
+          counts,
+          ["#1d7fe2", "#13a8a1", "#8a6fd1", "#25a7df"],
+          w,
+          h
+        );
+      }
+
+      function load() {
+        clearError();
+        loadBar.classList.add("visible");
+        refreshBtn.disabled = true;
+        fetch(DATA_URL)
+          .then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+          })
+          .then(function (data) {
+            var rows = data.dataset || [];
+            meta.textContent =
+              rows.length + " record(s) · last fetch " + new Date().toLocaleTimeString();
+            if (!rows.length) {
+              showError("Dataset is empty.");
+              return;
+            }
+            renderCharts(rows);
+          })
+          .catch(function (e) {
+            showError("Failed to load analytics data — " + e.message);
+          })
+          .finally(function () {
+            loadBar.classList.remove("visible");
+            refreshBtn.disabled = false;
+          });
+      }
+
+      refreshBtn.addEventListener("click", load);
+      load();
+    })();
+  </script>
+</body>
+</html>
+>>>>>>> 12b47c880af29df8b975305b0a2f40865863d823
